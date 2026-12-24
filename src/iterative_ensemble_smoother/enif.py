@@ -85,8 +85,16 @@ import numpy as np
 import numpy.typing as npt
 import scipy as sp
 
-from iterative_ensemble_smoother.enif_utils import SPDSolver
+from iterative_ensemble_smoother.enif_observation_precision import (
+    SparseObservationPrecision,
+    _validate_precision_config,
+    estimate_observation_precision,
+)
+from iterative_ensemble_smoother.enif_utils import PrecisionTerm, SPDSolver
 from iterative_ensemble_smoother.esmda import BaseESMDA
+from iterative_ensemble_smoother.esmda_covariance_estimation import (
+    ObservationErrorConfig,
+)
 
 
 class EnIF(BaseESMDA):
@@ -137,6 +145,7 @@ class EnIF(BaseESMDA):
         seed: np.random.Generator | int | None = None,
         solver: str = "dense",
         solver_options: dict["str", object] | None = None,
+        observation_error_config: ObservationErrorConfig | None = None,
     ) -> None:
         """
         Parameters
@@ -174,17 +183,36 @@ class EnIF(BaseESMDA):
                   to "sksparse.cholmod.cholesky"
                 - "cg": "rtol", "atol", "maxiter" and other arguments are passed
                   to "scipy.sparse.linalg.cg"
+        observation_error_config : ObservationErrorConfig or None, optional
+            Block and coordinate metadata for Prior-Innovation Error Recovery
+            (PIER), estimating a structured sparse observation-error
+            precision model once at step 0 with BIC gating and holding it fixed
+            across all updates. When provided, ``covariance`` must be 1D
+            (prescribed marginal variances) rather than a 2D matrix. If None
+            (the default), no sparse precision model is estimated and
+            ``covariance`` is used as given.
         """
+        if not isinstance(parameter_precision, (np.ndarray, sp.sparse.sparray)):
+            raise TypeError(
+                "'parameter_precision' must be a NumPy array or scipy sparse array"
+            )
+
+        super().__init__(
+            covariance=covariance,
+            observations=observations,
+            alpha=alpha,
+            seed=seed,
+            observation_error_config=observation_error_config,
+        )
+        if observation_error_config is not None:
+            _validate_precision_config(observation_error_config)
+
         self.solver = solver
         self.solver_options = solver_options
         self.parameter_precision = parameter_precision
         # To avoid anything other than: prepare(), assimilate(), prepare(), ...
         self.prepared = False
-
-        if not isinstance(parameter_precision, (np.ndarray, sp.sparse.sparray)):
-            raise TypeError(
-                "'parameter_precision' must be a NumPy array or scipy sparse array"
-            )
+        self.observation_precision_model: SparseObservationPrecision | None = None
 
         # Defaults for solvers
         if self.solver_options is None and self.solver == "cholesky":
@@ -199,9 +227,19 @@ class EnIF(BaseESMDA):
             solver=self.solver,
             solver_options=self.solver_options,
         )
-        super().__init__(
-            covariance=covariance, observations=observations, alpha=alpha, seed=seed
-        )
+
+    def perturb_observations(
+        self, *, ensemble_size: int, alpha: float
+    ) -> npt.NDArray[np.floating]:
+        """Create a matrix D with perturbed observations."""
+        if self.observation_precision_model is not None:
+            samples = self.observation_precision_model.sample_perturbations(
+                ensemble_size=ensemble_size, alpha=alpha, rng=self.rng
+            ).astype(self.observations.dtype, copy=False)
+            D: npt.NDArray[np.floating] = self.observations[:, np.newaxis] + samples
+            assert D.shape == (len(self.observations), ensemble_size)
+            return D
+        return super().perturb_observations(ensemble_size=ensemble_size, alpha=alpha)
 
     def prepare_assimilation(  # type: ignore[override]
         self,
@@ -251,6 +289,17 @@ class EnIF(BaseESMDA):
         N_d, N_e = D.shape  # (num_observations, ensemble_size)
         assert N_e >= 2, "Must have at least two ensemble members"
         assert N_d == self.observations.shape[0], "Shape mismatch"
+
+        if self.iteration == 0 and self.observation_error_config is not None:
+            cfg = self.observation_error_config
+            self.observation_precision_model = estimate_observation_precision(
+                Y=D,
+                observations=self.observations,
+                covariance=self.C_D,
+                block_ids=cfg.block_ids,
+                coordinates=cfg.coordinates,
+                param_groups=cfg.param_groups,
+            )
 
         # Compute the last factor
         alpha = self.alpha[self.iteration]
@@ -306,7 +355,8 @@ class EnIF(BaseESMDA):
             represents the covariance of the residuals of the linearized model.
             If r = Y - H @ X, then the residual covariance is cov(r).
             If a 1D array is passed, the residual covariance is assumed linear,
-            e.g. np.var(Y - H @ X, axis=1, ddof=1).
+            e.g. np.var(Y - H @ X, axis=1, ddof=1). Must be 1D when
+            ``observation_error_config`` is provided.
 
         Returns
         -------
@@ -316,6 +366,14 @@ class EnIF(BaseESMDA):
         """
         if not self.prepared:
             raise Exception("Must call .prepare_assimilation()")
+        if (
+            self.observation_precision_model is not None
+            and residual_covariance.ndim != 1
+        ):
+            raise ValueError(
+                "Argument `residual_covariance` must be a 1D array of diagonal "
+                "variances when sparse observation precision is enabled."
+            )
         self.prepared = False
 
         # Switch from API notation to more dense mathematical notation
@@ -325,7 +383,21 @@ class EnIF(BaseESMDA):
         innovation = self.D_obs_minus_D
 
         # Compute right-hand side of equation:
-        if Cov_r.ndim == 1 and Cov_eps.ndim == 1:
+        Prec_eps_r: PrecisionTerm
+        if self.observation_precision_model is not None:
+            alpha = float(self.alpha[self.iteration])
+            if self.observation_precision_model.is_diagonal:
+                Prec_eps_r = 1.0 / (
+                    Cov_r + alpha * self.observation_precision_model.nugget_var
+                )
+                RHS = (H.T * Prec_eps_r) @ innovation
+            else:
+                op = self.observation_precision_model.precision_operator(
+                    alpha=alpha, residual_covariance=Cov_r
+                )
+                Prec_eps_r = op
+                RHS = H.T @ op.apply(innovation)
+        elif Cov_r.ndim == 1 and Cov_eps.ndim == 1:
             Prec_eps_r = 1 / (Cov_r + Cov_eps)
             RHS = (H.T * Prec_eps_r) @ innovation
         else:

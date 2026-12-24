@@ -26,5 +26,13 @@ Glossary
         0, has the property that erf(a / (s*sqrt(2))) is the probability that
         the error of a single measurement lies between -a and +a.
 
+    PIER
+        Prior-Innovation Error Recovery, a pre-assimilation framework that
+        estimates structured correlated observation-error models once from
+        prior innovations with BIC gating against the prescribed diagonal
+        baseline :cite:t:`curic2026correlated`. It provides a structured
+        covariance form for ES-MDA and a structured sparse precision
+        form for EnIF.
+
 .. _erf: https://en.wikipedia.org/wiki/Error_function
 .. _prior: https://en.wikipedia.org/wiki/Prior_probability

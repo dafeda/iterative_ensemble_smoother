@@ -4,7 +4,7 @@
    Modified from
    https://github.com/sphinx-doc/sphinx/tree/master/sphinx/ext/autosummary/templates/autosummary/base.rst
 
-{{ fullname | escape | underline}}
+{{ (objname or fullname) | escape | underline }}
 
 .. currentmodule:: {{ module }}
 

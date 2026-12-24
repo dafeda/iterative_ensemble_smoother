@@ -46,6 +46,11 @@ import numpy as np
 import numpy.typing as npt
 import scipy as sp  # type: ignore
 
+from iterative_ensemble_smoother.esmda_covariance_estimation import (
+    ObservationErrorConfig,
+    StructuredCovarianceResult,
+    estimate_observation_covariance,
+)
 from iterative_ensemble_smoother.esmda_inversion import (
     invert_subspace,
     normalize_alpha,
@@ -66,8 +71,10 @@ class BaseESMDA(ABC):
         observations: npt.NDArray[np.floating],
         alpha: int | npt.NDArray[np.floating] = 5,
         seed: np.random.Generator | int | None = None,
+        *,
+        observation_error_config: ObservationErrorConfig | None = None,
     ) -> None:
-        """
+        r"""
         Parameters
         ----------
         covariance : np.ndarray
@@ -90,6 +97,14 @@ class BaseESMDA(ABC):
             A seed or numpy.random.Generator used for random number
             generation. The argument is passed to numpy.random.default_rng().
             The default is None.
+        observation_error_config : ObservationErrorConfig or None, optional
+            Block and coordinate metadata for Prior-Innovation Error Recovery
+            (PIER), estimating a block-structured observation-error
+            covariance once at step 0 with BIC gating and holding it fixed
+            across all updates. When provided, ``covariance`` must be 1D
+            (prescribed marginal variances) rather than a 2D matrix. If None
+            (the default), no structured covariance is estimated and
+            ``covariance`` is used as given.
         """
 
         # Validate inputs
@@ -132,10 +147,32 @@ class BaseESMDA(ABC):
                 "when it is a 1D array."
             )
 
+        if observation_error_config is not None:
+            if not isinstance(observation_error_config, ObservationErrorConfig):
+                raise TypeError(
+                    "Argument `observation_error_config` must be an "
+                    "ObservationErrorConfig instance."
+                )
+            if covariance.ndim != 1:
+                raise ValueError(
+                    "Argument `covariance` must be a 1D array of marginal "
+                    "variances when `observation_error_config` is provided."
+                )
+            num_observations = observations.shape[0]
+            num_config_observations = len(observation_error_config.block_ids)
+            if num_config_observations != num_observations:
+                raise ValueError(
+                    "Length of `observation_error_config` arrays "
+                    f"({num_config_observations}) must match `observations` "
+                    f"({num_observations})."
+                )
+
         # Store data
         self.observations = observations
         self.iteration = -1
         self.rng = np.random.default_rng(seed)
+        self.observation_error_config = observation_error_config
+        self.covariance_fit_result: StructuredCovarianceResult | None = None
 
         # Only compute the covariance factorization once
         # If it's a full matrix, we gain speedup by only computing cholesky once
@@ -197,8 +234,10 @@ class BaseESMDA(ABC):
         # if C_D = L @ L.T by the cholesky factorization, then drawing y from
         # a zero cented normal means that y := L @ z, where z ~ norm(0, 1).
         # Therefore, scaling C_D by alpha is equivalent to scaling L with sqrt(alpha).
+        # C_D_L is upper-triangular U with U.T @ U = C_D, so pass L = U.T.
+        C_dd_cholesky = self.C_D_L.T if self.C_D_L.ndim == 2 else self.C_D_L
         samples = sample_mvnormal(
-            C_dd_cholesky=self.C_D_L, rng=self.rng, size=ensemble_size
+            C_dd_cholesky=C_dd_cholesky, rng=self.rng, size=ensemble_size
         ).astype(self.C_D_L.dtype)
 
         D: npt.NDArray[np.floating] = (
@@ -291,6 +330,28 @@ class BaseESMDA(ABC):
         N_d, N_e = D.shape  # (num_observations, ensemble_size)
         assert N_e >= 2, "Must have at least two ensemble members"
         assert N_d == self.observations.shape[0], "Shape mismatch"
+
+        if self.iteration == 0 and self.observation_error_config is not None:
+            cfg = self.observation_error_config
+            fit_result = estimate_observation_covariance(
+                Y=D,
+                observations=self.observations,
+                covariance=self.C_D,
+                block_ids=cfg.block_ids,
+                coordinates=cfg.coordinates,
+                param_groups=cfg.param_groups,
+            )
+            self.covariance_fit_result = fit_result
+            if fit_result.is_diagonal:
+                self.C_D = np.diag(fit_result.covariance).astype(
+                    self.observations.dtype, copy=False
+                )
+                self.C_D_L = np.sqrt(self.C_D)
+            else:
+                self.C_D = fit_result.covariance.astype(
+                    self.observations.dtype, copy=False
+                )
+                self.C_D_L = sp.linalg.cholesky(self.C_D, lower=False)
 
         # Compute the last factor
         alpha = self.alpha[self.iteration]

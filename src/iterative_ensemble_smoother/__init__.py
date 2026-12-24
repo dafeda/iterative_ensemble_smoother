@@ -17,6 +17,8 @@ Classes
    ESMDA
    AdaptiveESMDA
    LocalizedESMDA
+   EnIF
+   ObservationErrorConfig
 
 """
 
@@ -27,8 +29,18 @@ except ImportError:
     __version__ = "unknown version"
     version_tuple = (0, 0, "unknown version", "unknown commit")
 
+from iterative_ensemble_smoother.enif import EnIF
 from iterative_ensemble_smoother.esmda import ESMDA
 from iterative_ensemble_smoother.esmda_adaptive import AdaptiveESMDA
+from iterative_ensemble_smoother.esmda_covariance_estimation import (
+    ObservationErrorConfig,
+)
 from iterative_ensemble_smoother.esmda_localized import LocalizedESMDA
 
-__all__ = ["ESMDA", "AdaptiveESMDA", "LocalizedESMDA"]
+__all__ = [
+    "ESMDA",
+    "AdaptiveESMDA",
+    "EnIF",
+    "LocalizedESMDA",
+    "ObservationErrorConfig",
+]

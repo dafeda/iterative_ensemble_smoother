@@ -40,6 +40,11 @@ Some papers that might be useful to have a look at.
 - (2014) [Nonparametric Stein-type Shrinkage Covariance Matrix Estimators in High-Dimensional Settings](https://arxiv.org/abs/1410.4726) by Touloumis
 - (2022) [GraphSPME: Markov Precision Matrix Estimation and Asymptotic Stein-Type Shrinkage](https://arxiv.org/abs/2205.07584) by Lunde et al
 
+### Prior-Innovation Error Recovery (PIER)
+
+- (2026) **Estimating Correlated Observation Errors in Ensemble Data Assimilation: From Diagonal Variance Inflation to Structured Covariances and Sparse Precisions** by Feda Curic, Master's thesis, Department of Mathematics, University of Bergen
+    - Reference for PIER structured covariance estimation in `esmda_covariance_estimation` (Chapter 5, Sections 5.1--5.3.1, Eqs. (5.1), (5.3), and (5.6)--(5.9)) and structured sparse precision models in `enif_observation_precision` (Section 5.4, Eqs. (5.10)--(5.14)).
+
 ### Ensemble Information Filter and related
 
 - (unpublished) An Ensemble Information Filter: Retrieving Markov-Information from the SPDE discretization by Lunde et al

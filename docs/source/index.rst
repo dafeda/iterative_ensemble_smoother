@@ -10,6 +10,7 @@
    examples
    api
    ClosedFormRowSolver
+   CorrelatedObservationErrors
    glossary
    bibliography
 

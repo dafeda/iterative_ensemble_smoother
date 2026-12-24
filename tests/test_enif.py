@@ -158,7 +158,7 @@ class TestEnIF:
 
         cov_post = np.cov(X_post, ddof=1)
         rel_cov = np.linalg.norm(cov_post - COV) / np.linalg.norm(COV)
-        assert rel_cov < 0.75, f"cov relative error {rel_cov}"
+        assert rel_cov < 0.1, f"cov relative error {rel_cov}"
 
 
 if __name__ == "__main__":

@@ -5,8 +5,16 @@ import numpy as np
 import numpy.typing as npt
 import scipy as sp
 
+from iterative_ensemble_smoother.enif_observation_precision import (
+    SparseObservationPrecisionOperator,
+)
+
 log = logging.getLogger(__name__)
 log.addHandler(logging.NullHandler())
+
+type PrecisionTerm = (
+    npt.NDArray[np.floating] | sp.sparse.sparray | SparseObservationPrecisionOperator
+)
 
 
 class SPDSolver:
@@ -102,7 +110,9 @@ class SPDSolver:
             return self.lhs.copy()
         LHS = self.first.copy()
         for H, Prec_eps_r in self.rest:
-            if Prec_eps_r.ndim == 1:
+            if isinstance(Prec_eps_r, SparseObservationPrecisionOperator):
+                LHS += Prec_eps_r.quadratic_form_with(sp.sparse.csc_array(H))
+            elif Prec_eps_r.ndim == 1:
                 LHS += (H.T * Prec_eps_r) @ H
             else:
                 LHS += H.T @ Prec_eps_r @ H
@@ -112,11 +122,18 @@ class SPDSolver:
         self,
         *,
         H: npt.NDArray[np.floating] | sp.sparse.sparray,
-        Prec_eps_r: npt.NDArray[np.floating] | sp.sparse.sparray,
+        Prec_eps_r: PrecisionTerm,
     ) -> None:
         """Add H.T @ Prec_eps_r @ H to the left-hand side of the equation."""
         if self.solver == "cholesky":
             from sksparse.cholmod import cholesky  # noqa: PLC0415
+
+            if isinstance(Prec_eps_r, SparseObservationPrecisionOperator):
+                self.lhs = (
+                    self.lhs + Prec_eps_r.quadratic_form_with(sp.sparse.csc_array(H))
+                ).tocsc()
+                self.lhs_factor = cholesky(self.lhs, **self.solver_options)
+                return
 
             # Update the cholesky factorization of the LHS, adding C @ C.T.
             # Let L @ L.T = Prec_eps_r, then H.T @ Prec_eps_r @ H =
@@ -139,6 +156,8 @@ class SPDSolver:
             self.lhs_factor = cholesky(self.lhs, **self.solver_options)
 
         # Store the matrices
+        elif isinstance(Prec_eps_r, SparseObservationPrecisionOperator):
+            self.rest.append((H.copy(), Prec_eps_r))
         else:
             self.rest.append((H.copy(), Prec_eps_r.copy()))
 
@@ -160,9 +179,18 @@ class SPDSolver:
     ) -> npt.NDArray[np.floating]:
         """Solve by forming dense matrices. Consumes a lot of memory, but
         is surprisingly fast for small problems."""
-        LHS = self.first.copy()
+        LHS: Any = self.first.copy()
         for H, Prec_eps_r in self.rest:
-            if Prec_eps_r.ndim == 1:
+            if isinstance(Prec_eps_r, SparseObservationPrecisionOperator):
+                H_dense = (
+                    H.toarray()
+                    if isinstance(H, sp.sparse.sparray)
+                    else np.asarray(H, dtype=np.float64)
+                )
+                if isinstance(LHS, sp.sparse.sparray):
+                    LHS = LHS.toarray()
+                LHS = LHS + H_dense.T @ Prec_eps_r.apply(H_dense)
+            elif Prec_eps_r.ndim == 1:
                 LHS += (H.T * Prec_eps_r) @ H
             else:
                 LHS += H.T @ Prec_eps_r @ H
@@ -197,7 +225,9 @@ class SPDSolver:
             """Implement operator A @ v without forming A."""
             result: npt.NDArray[np.floating] = self.first @ v
             for H, Prec_eps_r in self.rest:
-                if Prec_eps_r.ndim == 1:
+                if isinstance(Prec_eps_r, SparseObservationPrecisionOperator):
+                    result += H.T @ Prec_eps_r.apply(H @ v)
+                elif Prec_eps_r.ndim == 1:
                     # Its important to apply product right-to-left
                     result += (H.T * Prec_eps_r) @ (H @ v)
                 else:
@@ -211,7 +241,15 @@ class SPDSolver:
             # cholesky factoring Prec_x
             diag: npt.NDArray[np.floating] = self.first.diagonal().copy()
             for H, Prec_eps_r in self.rest:
-                if Prec_eps_r.ndim == 1:
+                if isinstance(Prec_eps_r, SparseObservationPrecisionOperator):
+                    weights = Prec_eps_r.diagonal_precision_approx()
+                    if isinstance(H, sp.sparse.sparray):
+                        diag += np.asarray(
+                            (sp.sparse.diags_array(weights) @ H.power(2)).sum(axis=0)
+                        ).ravel()
+                    else:
+                        diag += (weights[:, None] * H**2).sum(axis=0)
+                elif Prec_eps_r.ndim == 1:
                     # Equivalent to: ((H.T * Prec_eps_r) @ H).diagonal()
                     diag += (Prec_eps_r[:, None] * H**2).sum(axis=0)
                 else:

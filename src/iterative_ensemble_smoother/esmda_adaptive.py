@@ -172,6 +172,29 @@ class AdaptiveESMDA(BaseESMDA):
     ...
     """
 
+    def __init__(
+        self,
+        covariance: npt.NDArray[np.floating],
+        observations: npt.NDArray[np.floating],
+        alpha: int | npt.NDArray[np.floating] = 5,
+        seed: np.random.Generator | int | None = None,
+        *,
+        observation_error_config: object = None,
+    ) -> None:
+        if observation_error_config is not None:
+            raise NotImplementedError(
+                "observation_error_config is not supported by AdaptiveESMDA because "
+                "per-parameter observation masks require repeated dense submatrix "
+                "Cholesky factorizations and break conditional weighting within "
+                "correlated blocks (Curic 2026, Sec. 5.3.1)."
+            )
+        super().__init__(
+            covariance=covariance,
+            observations=observations,
+            alpha=alpha,
+            seed=seed,
+        )
+
     @staticmethod
     def three_over_sqrt_ensemble_members(
         corr_XY: npt.NDArray[np.floating],
@@ -399,6 +422,27 @@ class TaperedAdaptiveESMDA(BaseESMDA):
     ...         X[param_idx, :] = smoother.assimilate_batch(X=X[param_idx, :])
     ...
     """
+
+    def __init__(
+        self,
+        covariance: npt.NDArray[np.floating],
+        observations: npt.NDArray[np.floating],
+        alpha: int | npt.NDArray[np.floating] = 5,
+        seed: np.random.Generator | int | None = None,
+        *,
+        observation_error_config: object = None,
+    ) -> None:
+        if observation_error_config is not None:
+            raise NotImplementedError(
+                "observation_error_config is not supported by TaperedAdaptiveESMDA "
+                "(Curic 2026, Sec. 5.3.1)."
+            )
+        super().__init__(
+            covariance=covariance,
+            observations=observations,
+            alpha=alpha,
+            seed=seed,
+        )
 
     @staticmethod
     def exponential_scale(

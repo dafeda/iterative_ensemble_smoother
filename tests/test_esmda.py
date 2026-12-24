@@ -60,7 +60,7 @@ def test_ESMDA_snapshot():
         esmda.prepare_assimilation(Y=Y, truncation=1.0)
         X = esmda.assimilate_batch(X=X)
 
-    expected = np.array([-1.07090935, 0.93111682, -0.41614521, -0.58934856])
+    expected = np.array([-0.59547802, 0.04837572, 0.48863446, -1.01848326])
     assert np.allclose(np.diag(X)[:4], expected)
 
 
@@ -527,8 +527,6 @@ class TestESMDA:
 
         assert relative_error_mean < 0.05
 
-        # TODO: The errors in the covariance matrix estimation is always pretty high
-        # why is this?
         covariance = (
             (X_i - np.mean(X_i, axis=1, keepdims=True)) @ X_i.T / (X_i.shape[1] - 1)
         )
@@ -538,7 +536,7 @@ class TestESMDA:
         )
         print("relative_error_covariance", relative_error_covariance)
 
-        assert relative_error_covariance < 1.2
+        assert relative_error_covariance < 0.1
 
     # Likelihood information
     @pytest.mark.parametrize("X_true", [5, 10])

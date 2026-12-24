@@ -55,6 +55,7 @@ autoclass_content = "class"
 # sort class members
 autodoc_member_order = "groupwise"
 # autodoc_member_order = 'bysource'
+toc_object_entries_show_parents = "hide"
 
 autosummary_generate = True  # Turn on sphinx.ext.autosummary
 # This is because numpydoc screew up with autosummary
